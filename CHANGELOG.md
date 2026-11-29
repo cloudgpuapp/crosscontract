@@ -1,5 +1,58 @@
 # CHANGELOG
 
+## v0.39.0 (2026-11-29)
+
+### Features
+
+
+- **add human-readable descriptions for validation checks** ([`56e9f26`](https://github.com/sweet-cross/crosscontract/commit/56e9f26793e9254f2a262d54eca3ce377189723d))
+
+  ## Summary Closes #149. Every validation failure row now carries a `check_description`: a plain-English sentence for submitters, e.g. "Value must be at least 2000." or "Key (region, year) already exists." Before, the only hint was pandera's raw check string (`greater_than_or_equal_to(2000)`, `<lambda>`, …). The description is computed once in crosscontract when the failure report is parsed, so sweet-cross/cross_back#604 can pass it through unchanged. `check` stays the stable identifier.
+
+  ## Changes
+  - **`describe_check` (new, `exceptions/check_descriptions.py`)** turns a check string into a description, or returns it unchanged when unknown. It is not exported from `crosscontract.exceptions`. Rules cover:
+    - pandera's built-in checks:
+      - range (`ge`/`le`) and `isin`;
+  - `str_length`, reading "exactly N characters" when both bounds are equal;
+  - `str_matches`, shown without the `(?:…)$` anchoring the convertor adds;
+  - `dtype` / `coerce_dtype`, as text, whole number, number, date, true or false, or list; both pandas spellings of the string dtype read "Value must be text.";
+  - `not_nullable`, `field_uniqueness`, `column_in_schema`, `column_in_dataframe`;
+  - our key checks: duplicate, empty and already-existing primary key, and missing foreign-key reference. They are matched on the exact label plus closing phrase and name the key columns. Dimension hierarchy and granularity messages fall back to the raw string.
+  - **`SchemaValidationError._parse_pandera_errors`** adds `check_description` to every row. `to_list(max_errors)` and `TargetValidationError.to_list()` carry it without changes. The `to_list` docstring documents the field.
+  - **Named lambda checks in `field_convertors.py`**: the datetime minimum/maximum and list `minLength`/`maxLength` checks get a `name=` with the limit built in (`greater_than_or_equal_to(2023-01-01 00:00)`, `list_length_at_least(2)`, …), instead of reporting `<lambda>`. The comparison logic is unchanged.
+  - **Docs and durable context**:
+  - `contract_tutorial.ipynb` explains `check_description` and is re-run, so its failure table shows the new column;
+  - CLAUDE.md describes the new module and gains a workflow reminder: a new check must report an identifying string and get a `describe_check` rule (a `name(args)` for a `pa.Check`, the `failure_message()` format for a check class);
+  - ADR 0006 gets a 2026-11-29 amendment on deriving check descriptions, which also replaces a dead link to a non-existent `prds/` document;
+    - the glossary gets the term **Check description**.
+  - **Unrelated small additions**:
+  - `make pre-commit` runs the pre-commit hooks on all files, documented in `CONTRIBUTING.md` and `docs/contributing.md`;
+    - `uv.lock` catches up with the `0.38.0` package version.
+
+  ## Testing
+  - `src/tests/exceptions/test_check_descriptions.py` (new) pins the exact sentence for:
+    - every `describe_check` rule;
+  - the fallback for unknown strings, non-matching label/phrase pairs and the dimension checks' real failure messages;
+  - the field on rows, on condensed rows and on `TargetValidationError` rows;
+  - real validation runs producing each key violation, so a change to a label or `failure_message` breaks a test.
+  - `test_field_convertors.py` adds:
+    - tests for the four check names;
+  - a guard that pandera reports a custom check with `name=` and no `error=` as exactly that name.
+  - `MockSchemaErrors` moved into `src/tests/exceptions/conftest.py` and is shared by both exception test files.
+  - Red checks in this session confirmed every new test failed for the intended reason before implementation.
+  - The author reports the test suite, mypy and the pre-commit hooks green on the final state. They were not re-run while writing this description.
+
+  ## Notes for reviewer
+  - **`check` values change for four checks**: datetime minimum/maximum and list length now report a name instead of `<lambda>`. This is deliberate, since `<lambda>` identified nothing, but anything grouping on `check` will see new values. As a side effect, the minimum and maximum checks on one column now condense separately in `to_list(max_errors)`.
+  - **The description is derived from the check string, not attached when the check is built.** pandera's `error=` would replace the identifier, `description=` never reaches `failure_cases`, and pandera adds checks of its own that no derivation here builds. This departs from the approach the issue preferred; ADR 0006's amendment records why.
+  - **The key-check rules depend on wording in two other places**: the labels in `PanderaAdapter._derive_checks` and the closing phrases of the checks' `failure_message()`. The real-validation tests guard this.
+  - **The tutorial re-run exposed an older mismatch**: the valid-data cell now shows the returned dataframe, while the text above it still says "In case of valid data, we simply get an empty response." It is left as is here.
+  - Presenting errors more conveniently than `try`/`except` plus `e.to_pandas()` is tracked separately in #154.
+
+  <!-- described-head: f0e8ab874c6be57c38587c5ebf812fed6834ef27 -->
+
+
+
 ## v0.38.0 (2026-11-29)
 
 ### Bug fixes
