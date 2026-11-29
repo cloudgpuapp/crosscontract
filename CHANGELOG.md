@@ -1,5 +1,76 @@
 # CHANGELOG
 
+## v0.38.0 (2026-11-29)
+
+### Bug fixes
+
+
+- **reject non-string values in string fields instead of coercing them** ([`c38d2c2`](https://github.com/sweet-cross/crosscontract/commit/c38d2c2125aade167949f2dc22fb6870789d9f98))
+
+  ## Summary Fixes #148. An Excel bundle whose `timestamp` cells were Excel dates passed validation, and the targets' `cast_column(..., "integer")` then turned each datetime into microseconds since 1970, which only failed at the database insert. The cause isn't specific to Excel: the coercing schema check turned any value in a `string` field into a string, so a parquet column typed as a timestamp failed the same way. `string` fields now accept only text and whole numbers and reject everything else, and `cast_column` refuses to turn datetimes or timedeltas into numbers.
+
+  ## Changes
+  - **String rule** (`StringFieldConverter`): no coercion for `string` columns. A column parser turns whole numbers (Python and NumPy integers, floats without a fraction) into their integer string (`2030` → `"2030"`, `2040.0` → `"2040"`) and gives an all-string column (an empty one included) the pandera string dtype, keeping nulls. Every other value (datetimes, booleans, numbers with a fraction) is left as it is, and pandera's own `str` dtype check rejects it row by row. This applies to every `string` field in the package, so also to `ContractResource.add_data` and target validation.
+  - **Coercion per column:** the schema-wide `coerce=True` in `PanderaAdapter.create_base_schema` is gone, because a schema-wide flag overrides the columns. `BaseFieldConverter.get_kwargs` sets `coerce=True` per column, and only `string` columns opt out, so every other field type still coerces as before. The comment on the schema-level `""` → null parser now gives the real reason it sits on the schema.
+  - **`cast_column`:** a datetime or timedelta column cast to `integer` or `number` raises `TypeError` (naming the column's dtype) instead of returning epoch counts. All refusals now sit before the `match`: the existing `to_type == "datetime"` check moved there unchanged.
+  - **Dependency:** `pandera[pandas]>=0.36.0` (was `>=0.33.1`). The rejection relies on pandera's `str` dtype check reporting each non-string value per row, which 0.36 does on both pandas 2 and 3. `pandas>=2.3.3` is unchanged.
+  - **Decision record:** ADR 0014 documents the rule, the rejected alternatives and the consequences. It also notes that the rule covers validation, not extraction: targets are still extracted from the bundle as delivered, so a filter must read `"2000.0"` for a delivered `2000.0` (open question #152). CLAUDE.md points to ADR 0014 and lists `make` among the validation commands.
+  - **Tooling:** a `Makefile` with `test`, `mypy`, `test-types` and `coverage`. `make test min` runs the tests against the minimum versions through `scripts/test_lowest_versions.sh`, the same script CI's `test-lowest` job runs. `CONTRIBUTING.md` and `docs/contributing.md` describe the targets and keep the plain `uv` commands as the cross-platform way. `.gitignore` now ignores `.venv*`.
+
+  ## Testing
+  - New `TestStringFieldValues` in `test_field_convertors.py`, validating real columns through the converted `pa.Column`:
+  - accepted: empty column, strings, nulls, `int64` column, whole floats next to `NaN`, a mixed int/str/float column, a NumPy integer in an `object` column;
+  - rejected (exactly the expected rows): a fractional float, a `Timestamp` in an `object` column, a `Timestamp` next to a null, a `datetime64` column, a boolean.
+  - New `TestStringFieldsOnTheAssembledSchema` in `test_integration.py`, through `TableSchema.validate_dataframe`:
+  - an integer `2030` in a string primary key collides with a stored `"2030"` and not with `"2031"`;
+  - a float `2.0` in a string foreign key matches a referenced `"2"` and fails against `"3"`;
+  - two dates in a string field come back as exactly one `to_list()` row each, with column and row index.
+  - `test_raises_conversion_not_possible` gains rows for a naive datetime column (integer), a UTC datetime column (number) and a timedelta column (integer), all expecting `TypeError`.
+  - `test_coerce_enabled` removed, because the schema-wide flag no longer exists.
+  - The author reported the test suite, `mypy`, `make test min` and the make targets green locally on this branch; I didn't see those runs myself.
+  - Throwaway probes outside the suite showed that on pandas 2.3.3 and 3.0.6 with pandera 0.36.0, pandera's dtype check alone rejects the same rows, once each, and leaves nulls alone. The CI job `test-lowest` covers the pandas 2 side.
+
+  ## Notes for reviewer
+  - **Breaking:** datetimes, booleans and fractional floats in any `string` field, which used to pass silently, are now rejected wherever data is validated. With `major_on_zero = false` this is a minor bump.
+  - **Issue #148's acceptance criterion 3 is deliberately not met:** wide sheets whose headers are Excel date cells (the CROSS2025 `hourly` sheet) are now rejected, because the melted headers land in the `string` field `timestamp`. Providers deliver those headers as text in the format the hourly profile parses, and the template needs adjusting.
+  - **Deliberately unchanged:** targets are still extracted from the bundle as delivered (ADR 0007). Whether to extract from the coerced bundle is open in #152. Uploads still send the bundle as read.
+  - **Error readability:** a rejection is labelled with pandera's dtype check (`dtype('string[pyarrow]')` on pandas 3, `dtype('str')` on pandas 2) rather than a readable message. That's tracked in #149.
+  - **Make detail:** `min` is a no-op modifier goal that `test` checks for, so `make test-types min` also runs the minimum versions before mypy.
+  - **Follow-up:** explicit datetime formats and validating them when a contract is loaded are tracked in #151.
+
+  <!-- described-head: baa9a53b83bc060941012255d74cfab9423ee06c -->
+
+
+### Chores
+
+
+- **add test principles to the Claude test rules** ([`5e90378`](https://github.com/sweet-cross/crosscontract/commit/5e90378c6256edf0fb3f1ed959eb0161e869d6cd))
+
+  Add a "What a test verifies" section to .claude/rules/tests.md: test at seams through the public interface, read state directly only when the interface cannot show the effect, test private helpers only when their logic is intricate, take expected values from an independent source, and name tests after the behavior they specify.
+
+- **migrate CLAUDE.md to the shared template structure** ([`a93f0cb`](https://github.com/sweet-cross/crosscontract/commit/a93f0cbee2a6cea70a7d9594371d6d2e8380ade1))
+
+  ## Summary
+
+  Migrates the Claude Code setup to the shared `init-repo-for-claude` template structure. Every rule of the old CLAUDE.md is kept except the Deferred-work section, which was dropped on purpose.
+
+  - **CLAUDE.md** — new repository profile, "Where to look", project overview and Working rules. Architecture keeps all package subsections; import rules are collected under *Import graph* and name clashes under
+  *Naming pitfalls*. New *Workflow reminders* (root exports → `test_exports.py`, moved modules → `docs/reference/`, public API → `notebooks/`).
+  - **`.claude/rules/python.md`** — code and docstring conventions (moved from CLAUDE.md, plus type hints, import order, logging and `Examples:` rules).
+  - **`.claude/rules/tests.md`** — test conventions, including `respx` for HTTP mocking.
+  - **`.github/copilot-instructions.md`** — reduced to a pointer to CLAUDE.md and the rules files.
+  - **`.ai-context/`** — `CONTEXT.md` renamed to `GLOSSARY.md` (references in ADRs and work packages updated); docs-overhaul work packages moved from `issues/` to `wps/`.
+
+  No code changes.
+
+  🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+  ---------
+
+  Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
+
 ## v0.37.0 (2026-10-22)
 
 ### Refactoring
