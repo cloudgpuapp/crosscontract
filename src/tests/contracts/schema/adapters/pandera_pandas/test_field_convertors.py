@@ -266,6 +266,22 @@ class TestListFieldConverter:
         col = ListFieldConverter(field).convert()
         assert len(col.checks) == 2
 
+    def test_min_length_check_is_named_with_the_minimum(self) -> None:
+        """The check is named `list_length_at_least(<min>)`."""
+        field = ListField(name="tags", itemType="string", constraints={"minLength": 2})
+
+        (check,) = ListFieldConverter(field).convert().checks
+
+        assert check.name == "list_length_at_least(2)"
+
+    def test_max_length_check_is_named_with_the_maximum(self) -> None:
+        """The check is named `list_length_at_most(<max>)`."""
+        field = ListField(name="tags", itemType="string", constraints={"maxLength": 5})
+
+        (check,) = ListFieldConverter(field).convert().checks
+
+        assert check.name == "list_length_at_most(5)"
+
     def test_unsupported_item_type_raises(self):
         """`itemType` is a `Literal`, so pydantic rejects a bad value at
         construction. `BaseField` does not set `validate_assignment`, so
@@ -316,6 +332,52 @@ class TestDateTimeFieldConverter:
         )
         col = DateTimeFieldConverter(field).convert()
         assert len(col.checks) == 2
+
+    def test_minimum_check_is_named_with_the_minimum(self) -> None:
+        """The minimum check is named `greater_than_or_equal_to(<minimum>)`."""
+        field = DateTimeField(name="t", constraints={"minimum": "2023-01-01 00:00"})
+
+        (check,) = DateTimeFieldConverter(field).convert().checks
+
+        assert check.name == "greater_than_or_equal_to(2023-01-01 00:00)"
+
+    def test_maximum_check_is_named_with_the_maximum(self) -> None:
+        """The maximum check is named `less_than_or_equal_to(<maximum>)`."""
+        field = DateTimeField(name="t", constraints={"maximum": "2023-12-31 00:00"})
+
+        (check,) = DateTimeFieldConverter(field).convert().checks
+
+        assert check.name == "less_than_or_equal_to(2023-12-31 00:00)"
+
+    def test_limit_is_named_as_written_in_a_custom_format(self) -> None:
+        """The name shows the limit string as the contract wrote it."""
+        field = DateTimeField(
+            name="t", format="%d.%m.%Y", constraints={"minimum": "01.02.2023"}
+        )
+
+        (check,) = DateTimeFieldConverter(field).convert().checks
+
+        assert check.name == "greater_than_or_equal_to(01.02.2023)"
+
+
+# ---------------------------------------------------------------------------
+# Named custom checks in pandera
+# ---------------------------------------------------------------------------
+
+
+class TestPanderaNamedCheck:
+    """Pandera reports a custom named check by exactly its name."""
+
+    def test_named_check_without_error_reports_exactly_its_name(self) -> None:
+        """A `pa.Check` with `name=` and no `error=` has that name as `check`."""
+        schema = pa.DataFrameSchema(
+            {"x": pa.Column(int, pa.Check(lambda s: s > 0, name="positive(0)"))}
+        )
+
+        with pytest.raises(pa.errors.SchemaErrors) as exc_info:
+            schema.validate(pd.DataFrame({"x": [1, -1]}), lazy=True)
+
+        assert list(exc_info.value.failure_cases["check"]) == ["positive(0)"]
 
 
 # ---------------------------------------------------------------------------
