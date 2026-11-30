@@ -1,12 +1,16 @@
+import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, BinaryIO
 from uuid import UUID
 
 import pandas as pd
 
 from crosscontract.contracts.submission import SubmissionContract
+from crosscontract.exceptions import SubmissionTimeoutError
 
 from ...exception_factory import raise_from_response
-from .schemas import Submission
+from ...logger import logger
+from .schemas import FINAL_SUBMISSION_STATES, Submission
 from .submission_resource import SubmissionContractResource
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -128,7 +132,7 @@ class SubmissionContractService:
         )
         raise_from_response(response)
 
-    def get_submission_info(self, uuid: UUID | str) -> Submission:
+    def get_submission_report(self, uuid: UUID | str) -> Submission:
         """Get a Submission's metadata, state and processing outcome by its uuid.
 
         Args:
@@ -145,6 +149,63 @@ class SubmissionContractService:
         response = self._client.get(f"{self._route}/{uuid}")
         raise_from_response(response)
         return Submission.model_validate(response.json())
+
+    def wait_until_processed(
+        self,
+        submission: Submission | UUID | str,
+        timeout: float = 300.0,
+        poll_interval: float = 2.0,
+        on_poll: Callable[[Submission], None] | None = None,
+    ) -> Submission:
+        """Poll a Submission until it is in a final state.
+
+        A `rejected` or `failed` Submission is returned, not raised.
+
+        Args:
+            submission (Submission | UUID | str): The Submission or its uuid.
+            timeout (float, optional): Seconds to wait before giving up. It
+                bounds the waiting between polls: a poll already in flight at
+                the deadline is completed, and a final state it returns is
+                returned. Defaults to `300.0`.
+            poll_interval (float, optional): Seconds between two polls.
+                Defaults to `2.0`.
+            on_poll (Callable[[Submission], None] | None, optional): Called with
+                each polled Submission, the final one included. Defaults to
+                `None`.
+
+        Returns:
+            Submission: The latest Submission, with its processing outcome.
+
+        Raises:
+            SubmissionTimeoutError: If no final state is reached within
+                `timeout`; `last_state` holds the last state seen and `uuid`
+                the Submission, to keep waiting on.
+            CrossClientError: If a poll fails, e.g. `ResourceNotFoundError`.
+        """
+        uuid = submission.uuid if isinstance(submission, Submission) else submission
+        deadline = time.monotonic() + timeout
+        while True:
+            latest = self.get_submission_report(uuid)
+            if on_poll is not None:
+                on_poll(latest)
+            if latest.state in FINAL_SUBMISSION_STATES:
+                return latest
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SubmissionTimeoutError(
+                    f"Submission {uuid} did not reach a final state within "
+                    f"{timeout} seconds; last state: '{latest.state}'.",
+                    uuid=str(uuid),
+                    last_state=latest.state,
+                )
+            logger.debug(
+                "Submission %s is '%s' after %.1f s; polling again in %.1f s.",
+                uuid,
+                latest.state,
+                timeout - remaining,
+                min(poll_interval, remaining),
+            )
+            time.sleep(min(poll_interval, remaining))
 
     def get_submission_file(self, uuid: UUID | str) -> bytes:
         """Download a Submission's original file, exactly as uploaded.
