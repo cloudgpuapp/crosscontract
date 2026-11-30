@@ -1,5 +1,75 @@
 # CHANGELOG
 
+## v0.41.0 (2026-11-30)
+
+### Features
+
+
+- **cover the remaining submission endpoints and the processing outcome in SubmissionContractService** ([`0cb0d26`](https://github.com/sweet-cross/crosscontract/commit/0cb0d26d2a27c29585db24292ffb2099c6f5e32a))
+
+  ## Summary Submitters and project managers can now use every submission endpoint the CROSS platform offers from Python, without raw HTTP. They can read a Submission's processing outcome, download its original file, delete it, and see which Submissions a submission contract or a whole project currently holds. All of it lives on the transport layer, `crossclient.services.submission.SubmissionContractService`. Contract-scoped calls are also wrapped on `SubmissionContractResource`.
+
+  **Breaking:** `SubmissionContractService.get_submission` is renamed to `get_submission_info`, with no deprecated alias. The old name didn't say whether it returns the info or the file.
+
+  ## Changes
+  - **Processing outcome**
+    - `get_submission_info(uuid)` replaces `get_submission(uuid)`.
+  - `Submission` gains `processing_outcome: ProcessingOutcome | None`. It is filled only by `get_submission_info`; on Submissions from upload and list it stays `None`.
+  - New models in `schemas.py` mirror the server's schemas, structure only: `ProcessingOutcome`, `ProcessingError`, `FailureRow` and `CheckSummary`. `FailureRow` carries the fields of a `SchemaValidationError.to_list()` row plus
+      `target` and `count`.
+  - **Download and delete a Submission**
+    - `get_submission_file(uuid)` returns the original upload as bytes.
+  - `delete_submission(uuid, delete_current=False)` removes the record and both stored files. With `delete_current=True` it also deletes a `current` Submission, removing
+      its rows from every target.
+    - Both are keyed by uuid, so they live on the service only.
+  - **Current Submissions as long DataFrames:** one row per `current` Submission and target, with the replace-key values spread into columns under their plain field names.
+  - `get_current_submissions(name)` covers one submission contract, on the service and
+      the resource (`GET /submission/contract/{name}/overview`).
+  - `get_project_current_submissions(project_name)` covers every submission contract of
+      a project, with `submission_contract_name` as the first column
+      (`GET /api/v1/project/{project_name}/submissions/overview`).
+  - Both build their rows with the private static `_extract_submission_rows`.
+  - The docstrings state what callers must handle: an empty result has no columns, `created_at` is an ISO 8601 string, which value wins when a replace-key field shares a fixed column's name, and (in the project view) that `NaN` turns integer
+      replace-key values into floats.
+  - **Docs:** the client API reference (`docs/reference/client.md`) now renders `ProcessingOutcome`, `ProcessingError`, `FailureRow` and `CheckSummary`. The docstrings of `SubmissionContractResource.submit` and `CrossSubmitter.submit` now point to `get_submission_info`. The CLAUDE.md submission-service paragraph lists the
+    new methods and models.
+  - **CLAUDE.md working rule:** Claude may now run specific tests by node ID without asking. Broader validation (full suite, lint, type-check, ...) still needs permission.
+
+  ## Testing
+  - New respx tests in `test_submission_service.py` cover:
+  - the `get_submission_info` rename, with a `current` outcome carrying `row_counts`,
+      `replace_key_values` and `replaces` (parsed to a `UUID`);
+  - `TestGetSubmissionFile`, `TestDeleteSubmission`, `TestGetCurrentSubmissions` and
+      `TestGetProjectCurrentSubmissions`.
+  - New tests in `test_schemas.py` (`TestProcessingOutcome`) check that:
+  - `FailureRow`'s fields match a real `SchemaValidationError.to_list()` row, plus
+      `target` and `count`;
+    - a rejected outcome parses at every nesting level;
+    - a response without an outcome gives `None`.
+  - New delegation test for `SubmissionContractResource.get_current_submissions`.
+  - Results: the full test suite and mypy passed on `2e4e954`. After the review fixes in `08404ee` (docstrings, test helpers, one extended test), the changed tests passed:
+    `test_get_submission_info`, `TestGetCurrentSubmissions` and `TestGetProjectCurrentSubmissions`, 9 tests. The full suite and mypy were not rerun after `08404ee`. The ruff and ruff-format pre-commit hooks passed on both commits.
+
+  ## Notes for reviewer
+  - **Project route on the submission service:** `get_project_current_submissions` is the one route outside `/submission`. It sits on `SubmissionContractService` on purpose, because its response is submission data shaped like the contract view. A dedicated
+    project service belongs to #162.
+  - **Column order in the project view:** it is whatever pandas gives. A replace-key field first seen in a later contract lands after `rows`. The docstring says so, and the test
+    pins it.
+  - **Column-name clashes:** replace-key columns keep their plain names, with no guard. A field named `uuid`, `submitted_by`, `created_at` or `original_filename` replaces that value; one named `target`, `data_contract` or `rows` is dropped. The docstrings
+    say so.
+  - **`created_at` stays a string** in both frames, while `Submission.created_at` is a `datetime`. This is documented rather than converted, because the empty frame has no
+    column to convert.
+  - **Out of scope:** presenting the processing outcome is #154. Project member and access
+    endpoints are #162.
+
+  <!-- described-head: 08404ee41cb23686261b183177809a1a4741223e -->
+
+  ---------
+
+  Co-authored-by: Claude <noreply@anthropic.com>
+
+
+
 ## v0.40.0 (2026-11-29)
 
 ### Bug fixes
