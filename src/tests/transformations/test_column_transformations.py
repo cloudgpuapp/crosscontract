@@ -5,6 +5,7 @@ import pytest
 from pandas.testing import assert_frame_equal
 from pydantic import ValidationError
 
+from crosscontract.contracts.submission.submission_contract import SubmissionContract
 from crosscontract.transformations.column_transformations import (
     KEEP_ORIGINAL,
     CastColumn,
@@ -14,6 +15,21 @@ from crosscontract.transformations.column_transformations import (
     map_column_values,
     parse_datetime_column,
 )
+
+
+@pytest.mark.filterwarnings("error::pydantic.json_schema.PydanticJsonSchemaWarning")
+class TestMapColumnValuesSchema:
+    def test_standalone_schema_omits_unserializable_default(self):
+        """The standalone schema documents the omitted default without warning."""
+        schema = MapColumnValues.model_json_schema()
+        default_value = schema["properties"]["default_value"]
+        assert "default" not in default_value
+        assert "original values are kept unchanged" in default_value["description"]
+
+
+    def test_submission_contract_schema_builds_without_warning(self):
+        """The nested MapColumnValues default does not warn in a contract schema."""
+        assert SubmissionContract.model_json_schema()
 
 
 @pytest.fixture
